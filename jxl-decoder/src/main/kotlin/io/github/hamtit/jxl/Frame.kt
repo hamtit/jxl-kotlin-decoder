@@ -1267,7 +1267,7 @@ internal class FrameDecoder(
                     Tt.DCT8X4 -> Dct.dct4x8(buf, base, cw, true, gs.dct)
                     in Tt.AFV0..Tt.AFV3 -> Dct.afv(buf, base, cw, t - Tt.AFV0, gs.dct)
                     // HF 係数がすべて 0 の 8x8 は LF の値で埋まる
-                    Tt.DCT8 -> if (nz == 0) Dct.fill8x8(buf, base, cw) else Dct.idct8x8(buf, base, cw, nz, scratch)
+                    Tt.DCT8 -> if (nz == 0) Dct.fill8x8(buf, base, cw) else Dct.idct8x8(buf, base, cw, nz)
                     // 0 でない係数があるのは上から max(LF の行数, nz) 行だけ
                     else -> Dct.idct2d(buf, base, cw, bwb * 8, bhb * 8, maxOf(bhb, nz), scratch, gs.dct.cols)
                 }

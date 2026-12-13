@@ -35,6 +35,13 @@ tasks.test {
     systemProperty("jxl.testdata", rootProject.file("testdata").absolutePath)
 }
 
+tasks.register<JavaExec>("benchEpf") {
+    group = "verification"
+    description = "Measure single-threaded VarDCT EPF throughput"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.hamtit.jxl.EpfBenchmark")
+}
+
 publishing {
     publications {
         create<MavenPublication>("maven") {

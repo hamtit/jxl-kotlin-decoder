@@ -370,6 +370,15 @@ internal object Filters {
             }
         }
 
+        // max(0, v) を整数の比較・選択にして、重みごとの浮動小数点分岐を避ける。
+        // IEEE 754 のビット列を符号付き Int として見ると、-0 から -∞ までは
+        // Int.MIN_VALUE .. (-∞ のビット列)。負符号の NaN はその範囲外なので NaN のまま。
+        @Suppress("NOTHING_TO_INLINE")
+        private inline fun epfWeight(v: Float): Float {
+            val bits = v.toRawBits()
+            return Float.fromBits(if (bits <= Float.NEGATIVE_INFINITY.toRawBits()) 0 else bits)
+        }
+
         /**
          * 十字 (4 近傍) のカーネルの段階 1・2。隣の画素との重み付き差分 H (右)・V (下) を先に求め、
          * 段階 1 の距離はその十字の和、段階 2 は差分そのもの
@@ -456,15 +465,10 @@ internal object Filters {
                 for (x in bx until runEnd) {
                     val ni = nisRow[x]
                     val li = x + 3
-                    // max(0, v)。NaN はそのまま (maxOf と同じ)、-0 は 0 と違うが足し算の結果は変わらない
-                    val vr = 1f + sh[sho + li] * ni
-                    val vl = 1f + sh[sho + li - 1] * ni
-                    val vd = 1f + sv[svo + li] * ni
-                    val vu = 1f + sv[svu + li] * ni
-                    val wr = if (vr < 0f) 0f else vr
-                    val wl = if (vl < 0f) 0f else vl
-                    val wd = if (vd < 0f) 0f else vd
-                    val wu = if (vu < 0f) 0f else vu
+                    val wr = epfWeight(1f + sh[sho + li] * ni)
+                    val wl = epfWeight(1f + sh[sho + li - 1] * ni)
+                    val wd = epfWeight(1f + sv[svo + li] * ni)
+                    val wu = epfWeight(1f + sv[svu + li] * ni)
                     val inv = 1f / (1f + wr + wl + wd + wu)
                     val pml = pm + li
                     val oi = o + li

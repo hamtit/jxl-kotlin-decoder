@@ -99,6 +99,7 @@ SIMD を使う libjxl に比べ、非可逆で約 2〜2.5 倍、可逆で約 1.3
 
 ```sh
 ./gradlew test                           # テスト (libjxl の出力との比較を含む)
+./gradlew :jxl-decoder:benchEpf           # EPF 単体 (1 スレッド、1〜3 段階) の時間と出力ハッシュ
 ./gradlew :cli:installDist
 cli/build/install/cli/bin/cli decode in.jxl out.png
 cli/build/install/cli/bin/cli bench in.jxl --iterations 20 --threads 1
