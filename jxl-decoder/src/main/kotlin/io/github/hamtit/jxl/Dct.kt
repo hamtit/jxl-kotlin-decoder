@@ -199,8 +199,8 @@ internal object Dct {
      */
     fun dct2d(buf: FloatArray, base: Int, stride: Int, w: Int, h: Int, scratch: FloatArray, forward: Boolean) {
         if (w * h <= 1) return
-        if (!forward && w == 8 && h == 8 && scratch.size >= 128) {
-            idct8x8(buf, base, stride, 8, scratch)
+        if (!forward && w == 8 && h == 8) {
+            idct8x8(buf, base, stride, 8)
             return
         }
         // 行方向
@@ -273,31 +273,15 @@ internal object Dct {
     }
 
     /**
-     * 8x8 の逆 DCT。行を変換して転置し、もう一度行を変換して転置して戻す。
-     * 0 でない係数があるのは上から [rows] 行だけ (残りの行は変換しても 0 なので飛ばす)。t は 128 要素以上
+     * 8x8 の逆 DCT。上から [rows] 行より後は既に 0。列をまとめて変換し、転置と作業配列を省く。
      */
-    fun idct8x8(buf: FloatArray, base: Int, stride: Int, rows: Int, t: FloatArray) {
+    fun idct8x8(buf: FloatArray, base: Int, stride: Int, rows: Int) {
+        for (y in 0 until rows) idct8(buf, base + y * stride)
         if (rows == 1) {
-            for (x in 0 until 8) t[x] = buf[base + x]
-            idct8(t, 0)
-            for (y in 0 until 8) System.arraycopy(t, 0, buf, base + y * stride, 8)
+            for (y in 1 until 8) System.arraycopy(buf, base, buf, base + y * stride, 8)
             return
         }
-        for (y in 0 until rows) {
-            val o = base + y * stride
-            val r = y * 8
-            for (x in 0 until 8) t[r + x] = buf[o + x]
-            idct8(t, r)
-        }
-        for (y in 0 until rows) for (x in 0 until 8) t[64 + x * 8 + y] = t[y * 8 + x]
-        for (x in 0 until 8) {
-            for (y in rows until 8) t[64 + x * 8 + y] = 0f
-            idct8(t, 64 + x * 8)
-        }
-        for (y in 0 until 8) {
-            val o = base + y * stride
-            for (x in 0 until 8) buf[o + x] = t[64 + x * 8 + y]
-        }
+        idct8Cols(buf, base, stride, buf, base, stride, 8)
     }
 
     /** 直流成分だけの 8x8 の逆 DCT (全画素が buf[base] になる) */
@@ -312,7 +296,7 @@ internal object Dct {
      */
     fun idct2d(buf: FloatArray, base: Int, stride: Int, w: Int, h: Int, rows: Int, scratch: FloatArray, cs: ColScratch) {
         if (w == 8 && h == 8) {
-            idct8x8(buf, base, stride, rows, scratch)
+            idct8x8(buf, base, stride, rows)
             return
         }
         if (rows == 1) {
