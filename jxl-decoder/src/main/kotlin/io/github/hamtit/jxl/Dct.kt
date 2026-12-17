@@ -17,7 +17,10 @@ internal object Dct {
         }
     }
 
-    private val SEC8 = floatArrayOf(0.5097955791041592f, 0.6013448869350453f, 0.8999762231364156f, 2.5629154477415055f)
+    private const val SEC8_0 = 0.5097955791041592f
+    private const val SEC8_1 = 0.6013448869350453f
+    private const val SEC8_2 = 0.8999762231364156f
+    private const val SEC8_3 = 2.5629154477415055f
     private val SEC_TABLES = arrayOfNulls<FloatArray>(10).also {
         for (i in 2..9) it[i] = secHalf(1 shl i)
     }
@@ -152,16 +155,14 @@ internal object Dct {
 
     private fun idct8(io: FloatArray, off: Int) {
         val sec0 = 0.5411961f
-        val sec1 = 1.306563f
         // 偶数番目
         val e0 = io[off]
         val e1 = io[off + 2]
         val e2 = io[off + 4]
-        val e3 = io[off + 6]
         var t0 = e1 * SQRT2
-        var t1 = e1 + e3
+        var t1 = e1 + io[off + 6]
         var o0 = (t0 + t1) * sec0
-        var o1 = (t0 - t1) * sec1
+        var o1 = (t0 - t1) * 1.306563f
         var s02 = e0 + e2
         var d02 = e0 - e2
         val a0 = s02 + o0
@@ -169,20 +170,22 @@ internal object Dct {
         val a2 = d02 - o1
         val a3 = s02 - o0
         // 奇数番目
-        val q0 = io[off + 1] * SQRT2
-        val q1 = io[off + 3] + io[off + 1]
-        val q2 = io[off + 5] + io[off + 3]
-        val q3 = io[off + 7] + io[off + 5]
+        val x1 = io[off + 1]
+        val x3 = io[off + 3]
+        val x5 = io[off + 5]
+        val q0 = x1 * SQRT2
+        val q1 = x3 + x1
+        val q2 = x5 + x3
         t0 = q1 * SQRT2
-        t1 = q1 + q3
+        t1 = q1 + (io[off + 7] + x5)
         o0 = (t0 + t1) * sec0
-        o1 = (t0 - t1) * sec1
+        o1 = (t0 - t1) * 1.306563f
         s02 = q0 + q2
         d02 = q0 - q2
-        val b0 = (s02 + o0) * SEC8[0]
-        val b1 = (d02 + o1) * SEC8[1]
-        val b2 = (d02 - o1) * SEC8[2]
-        val b3 = (s02 - o0) * SEC8[3]
+        val b0 = (s02 + o0) * SEC8_0
+        val b1 = (d02 + o1) * SEC8_1
+        val b2 = (d02 - o1) * SEC8_2
+        val b3 = (s02 - o0) * SEC8_3
         io[off] = a0 + b0
         io[off + 7] = a0 - b0
         io[off + 1] = a1 + b1
@@ -365,10 +368,10 @@ internal object Dct {
     private fun idct8Cols(src: FloatArray, so: Int, ss: Int, dst: FloatArray, dOff: Int, ds: Int, w: Int) {
         val sec0 = 0.5411961f
         val sec1 = 1.306563f
-        val k0 = SEC8[0]
-        val k1 = SEC8[1]
-        val k2 = SEC8[2]
-        val k3 = SEC8[3]
+        val k0 = SEC8_0
+        val k1 = SEC8_1
+        val k2 = SEC8_2
+        val k3 = SEC8_3
         for (x in 0 until w) {
             val i = so + x
             // 偶数番目
