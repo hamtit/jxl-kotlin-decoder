@@ -228,11 +228,16 @@ internal class FrameDecoder(
         val targetH: Int = 0,
         val ox: Int = 0,
         val oy: Int = 0,
+        transpose: ArgbTranspose? = null,
     ) {
+        var transpose = transpose
+            private set
         var pixels: IntArray? = null
 
         /** フレームの大きさの ARGB を出力にする */
         fun put(frame: IntArray, w: Int, h: Int) {
+            // 最初のチャンネルをその場で ARGB にした場合は、従来どおり出力後に転置する。
+            transpose = null
             val t = target
             if (t == null) {
                 pixels = frame
@@ -1452,10 +1457,11 @@ internal class FrameDecoder(
 
     /**
      * Modular のチャンネル [m] (変換前の並び、幅 w) の行 ya..yb・列 xa..xb を ARGB にして、
-     * 画素 (x, y) を out[outBase + y * outStride + x] に書く
+     * 画素 (x, y) を out[outBase + y * outStride + x * xStep] に書く
      */
     private fun packModular(
-        m: List<Channel>, out: IntArray, outBase: Int, outStride: Int, xa: Int, xb: Int, ya: Int, yb: Int,
+        m: List<Channel>, out: IntArray, outBase: Int, outStride: Int,
+        xa: Int, xb: Int, ya: Int, yb: Int, xStep: Int = 1,
     ) {
         if (xa >= xb) return
         val cc = header.encodedColorChannels
@@ -1487,7 +1493,7 @@ internal class FrameDecoder(
                     val gv = g[ig + x]
                     val bv = b[ib + x]
                     val av = if (alpha != null) alpha[ia + x] else 255
-                    out[io + x] = if (((rv or gv or bv or av) ushr 8) == 0) {
+                    out[io + x * xStep] = if (((rv or gv or bv or av) ushr 8) == 0) {
                         (av shl 24) or (rv shl 16) or (gv shl 8) or bv
                     } else {
                         (av.coerceIn(0, 255) shl 24) or (rv.coerceIn(0, 255) shl 16) or
@@ -1509,7 +1515,7 @@ internal class FrameDecoder(
                     if (premul && a > 0f) {
                         rv /= a; gv /= a; bv /= a
                     }
-                    out[io + x] = (to8(a) shl 24) or (to8(rv) shl 16) or (to8(gv) shl 8) or to8(bv)
+                    out[io + x * xStep] = (to8(a) shl 24) or (to8(rv) shl 16) or (to8(gv) shl 8) or to8(bv)
                 }
             }
         }
@@ -1546,6 +1552,7 @@ internal class FrameDecoder(
         val outH = if (stream.target != null) stream.targetH else colorH
         val ox = if (stream.target != null) stream.ox else 0
         val oy = if (stream.target != null) stream.oy else 0
+        val transpose = stream.transpose
         val nch = g.channels.size
         val rcts = g.header.transforms.reversed().map { it as Transform.Rct }
         parallelFor(executor, numGroups) { gi ->
@@ -1569,8 +1576,12 @@ internal class FrameDecoder(
                 // グループの画素 (x, y) はキャンバスの (x0 + ox + x, y0 + oy + y)。はみ出す部分は書かない
                 val tx = parts[0].x0 + ox
                 val ty = parts[0].y0 + oy
-                packModular(result, out, ty * outW + tx, outW,
-                    maxOf(0, -tx), minOf(gw, outW - tx), maxOf(0, -ty), minOf(gh, outH - ty))
+                if (transpose == null) {
+                    packModular(result, out, ty * outW + tx, outW,
+                        maxOf(0, -tx), minOf(gw, outW - tx), maxOf(0, -ty), minOf(gh, outH - ty))
+                } else {
+                    packModular(result, out, transpose.index(tx, ty), transpose.yStep, 0, gw, 0, gh, transpose.xStep)
+                }
             } finally {
                 ScratchPool.give(buf)
             }
@@ -1611,6 +1622,8 @@ internal class FrameDecoder(
         val outH = if (stream.target != null) stream.targetH else h
         val ox = if (stream.target != null) stream.ox else 0
         val oy = if (stream.target != null) stream.oy else 0
+        val transpose = stream.transpose
+        val xStep = transpose?.xStep ?: 1
         val xa = maxOf(0, -ox)
         val xb = minOf(w, outW - ox)
         val gab = header.gabor
@@ -1745,7 +1758,7 @@ internal class FrameDecoder(
                     // 窓の中の列 x (画像の列 wx0 + x) の値は rows[c][ro + x]
                     val ro = o + 3
                     val oo = y * w + wx0
-                    val to = ty * outW + ox + wx0
+                    val to = transpose?.index(wx0, ty) ?: (ty * outW + ox + wx0)
                     val la = cx0 - wx0
                     val lz = cx1 - wx0
                     if (premul) {
@@ -1776,7 +1789,7 @@ internal class FrameDecoder(
                             if (av > 0f) {
                                 sr /= av; sg /= av; sb /= av
                             }
-                            out[to + x] = (to8(av) shl 24) or (to8(sr) shl 16) or (to8(sg) shl 8) or to8(sb)
+                            out[to + x * xStep] = (to8(av) shl 24) or (to8(sr) shl 16) or (to8(sg) shl 8) or to8(sb)
                         }
                         continue
                     }
@@ -1814,7 +1827,7 @@ internal class FrameDecoder(
                     }
                     if (alpha == null) {
                         for (x in la until lz) {
-                            out[to + x] = (255 shl 24) or (ColorConvert.linearToSrgb8(linR[x]) shl 16) or
+                            out[to + x * xStep] = (255 shl 24) or (ColorConvert.linearToSrgb8(linR[x]) shl 16) or
                                 (ColorConvert.linearToSrgb8(linG[x]) shl 8) or ColorConvert.linearToSrgb8(linB[x])
                         }
                     } else {
@@ -1822,7 +1835,7 @@ internal class FrameDecoder(
                             val raw = alpha.data[oo + x]
                             var av = if (alphaDepth!!.isFloat) alphaDepth.parseFloatSample(raw) else raw * alphaScale
                             if (av < 0f) av = 0f else if (av > 1f) av = 1f
-                            out[to + x] = (to8(av) shl 24) or (ColorConvert.linearToSrgb8(linR[x]) shl 16) or
+                            out[to + x * xStep] = (to8(av) shl 24) or (ColorConvert.linearToSrgb8(linR[x]) shl 16) or
                                 (ColorConvert.linearToSrgb8(linG[x]) shl 8) or ColorConvert.linearToSrgb8(linB[x])
                         }
                     }
@@ -1975,12 +1988,12 @@ internal class FrameDecoder(
                         val ty = y + oy
                         if (ty < 0 || ty >= outH) continue
                         val ao = a.offset + y * a.stride
-                        val to = ty * outW + ox
+                        val to = transpose?.index(0, ty) ?: (ty * outW + ox)
                         for (x in xa until xb) {
                             val raw = a.data[ao + x]
                             var av = if (ad.isFloat) ad.parseFloatSample(raw) else raw * alphaScale
                             if (av < 0f) av = 0f else if (av > 1f) av = 1f
-                            out[to + x] = (out[to + x] and 0xffffff) or (to8(av) shl 24)
+                            out[to + x * xStep] = (out[to + x * xStep] and 0xffffff) or (to8(av) shl 24)
                         }
                     }
                 }

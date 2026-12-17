@@ -31,6 +31,15 @@ public class JxlInfo internal constructor(
     public val orientation: Int,
 )
 
+/** 全画面を転置して出力する場合の、元画像の座標から ARGB 配列への変換 (orientation 5..8)。 */
+internal class ArgbTranspose(w: Int, h: Int, orientation: Int) {
+    val xStep = if (orientation >= 7) -h else h
+    val yStep = if (orientation == 6 || orientation == 7) -1 else 1
+    private val start = (if (xStep < 0) (w - 1) * h else 0) + (if (yStep < 0) h - 1 else 0)
+
+    fun index(x: Int, y: Int): Int = start + x * xStep + y * yStep
+}
+
 /** 表示する 1 フレーム。pixels は ARGB (アルファは非乗算) */
 public class JxlFrame internal constructor(
     public val width: Int,
@@ -318,7 +327,9 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
             else -> base.copyOf()
         }
         if (target != null && target === base) argbRefs[src] = null
-        val stream = FrameDecoder.StreamOutput(target, w, h, fh.x0, fh.y0)
+        // 部分更新と後続フレーム用の参照は、向きを反映する前の座標を維持する。
+        val transpose = if (fullFrame && !keepRef && fh.isKeyframe) outputTranspose(w, h) else null
+        val stream = FrameDecoder.StreamOutput(target, w, h, fh.x0, fh.y0, transpose)
         val decoded = FrameDecoder(header, fh, codestream, toc, refs, lfFrames, executor, seed).decode(stream)
         pos = end.toInt()
         frameIndex++
@@ -328,7 +339,7 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
             val img = decoded!!
             convertColor(img)
             val out = target ?: IntArray(Plane.checkedSize(w, h))
-            writeArgb(img, out, w, h, fh.x0, fh.y0)
+            writeArgb(img, out, w, h, fh.x0, fh.y0, transpose)
             out
         }
         if (fh.canReference) {
@@ -341,6 +352,7 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
         }
         visibleFrames++
         invisibleSinceVisible = 0
+        if (stream.transpose != null) return JxlFrame(h, w, canvas, frameDuration(fh))
         // 参照と出力は配列を共有しない。orient が新しい配列を作るのは転置 (5..8) のときだけ
         val allocatesNew = options.applyOrientation && header.orientation >= 5
         val pixels = if (keepRef && !allocatesNew) canvas.copyOf() else canvas
@@ -524,14 +536,22 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
         return FrameImage(fh, w, h, Array(colorCount) { outColor[it]!! }, Array(numExtra) { outExtra[it]!! }, false)
     }
 
+    private fun outputTranspose(w: Int, h: Int): ArgbTranspose? =
+        if (options.applyOrientation && header.orientation in 5..8) ArgbTranspose(w, h, header.orientation) else null
+
     private fun toOutput(img: FrameImage, duration: Int): JxlFrame {
         val pixels = IntArray(img.width * img.height)
-        writeArgb(img, pixels, img.width, img.height, 0, 0)
+        val transpose = outputTranspose(img.width, img.height)
+        writeArgb(img, pixels, img.width, img.height, 0, 0, transpose)
+        if (transpose != null) return JxlFrame(img.height, img.width, pixels, duration)
         return orient(pixels, img.width, img.height, duration)
     }
 
     /** 色変換済みのフレームを ARGB にして、幅 outW・高さ outH の out の (ox, oy) に書く (はみ出す部分は捨てる) */
-    private fun writeArgb(img: FrameImage, out: IntArray, outW: Int, outH: Int, ox: Int, oy: Int) {
+    private fun writeArgb(
+        img: FrameImage, out: IntArray, outW: Int, outH: Int, ox: Int, oy: Int, transpose: ArgbTranspose?,
+    ) {
+        val xStep = transpose?.xStep ?: 1
         val w = img.width
         val r = img.color[0]
         val g = if (img.color.size >= 3) img.color[1] else r
@@ -546,7 +566,7 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
         if (xb <= xa || yb <= ya) return
         parallelRows(executor, yb - ya) { r0, r1 ->
             for (y in ya + r0 until ya + r1) {
-                val o = (y + oy) * outW + ox
+                val o = transpose?.index(0, y) ?: ((y + oy) * outW + ox)
                 for (x in xa until xb) {
                     val i = y * w + x
                     var a = 1f
@@ -557,7 +577,7 @@ public class JxlDecoder(data: ByteArray, private val options: JxlDecodeOptions =
                     if (premul && a > 0f) {
                         rv /= a; gv /= a; bv /= a
                     }
-                    out[o + x] = (to8(a) shl 24) or (to8(rv) shl 16) or (to8(gv) shl 8) or to8(bv)
+                    out[o + x * xStep] = (to8(a) shl 24) or (to8(rv) shl 16) or (to8(gv) shl 8) or to8(bv)
                 }
             }
         }
