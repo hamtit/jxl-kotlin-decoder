@@ -455,8 +455,9 @@ internal object Filters {
                     val s = if (sig != null) sig[sRow + (runEnd shr 3)] else p.sigmaForModular
                     if (s < 0.3f) break
                     val xEnd = minOf(w, runEnd + 8)
-                    val nisBorder = EPF_C0 / s * stepMul * border
-                    val nisInner = if (yBorder) nisBorder else EPF_C0 / s * stepMul
+                    val nisBase = EPF_C0 / s * stepMul
+                    val nisBorder = nisBase * border
+                    val nisInner = if (yBorder) nisBorder else nisBase
                     nisRow[runEnd] = nisBorder
                     for (x in runEnd + 1 until xEnd) nisRow[x] = nisInner
                     if (xEnd - runEnd == 8) nisRow[runEnd + 7] = nisBorder
@@ -476,16 +477,21 @@ internal object Filters {
                     o1[oi] = (i1[pml] + wr * i1[pml + 1] + wl * i1[pml - 1] + wd * i1[pd + li] + wu * i1[pu + li]) * inv
                     o2[oi] = (i2[pml] + wr * i2[pml + 1] + wl * i2[pml - 1] + wd * i2[pd + li] + wu * i2[pu + li]) * inv
                 }
-                // 平滑化しないブロック (sigma が小さい) はそのまま写す
+                // 平滑化しないブロック (sigma が小さい) はまとめて写す
                 bx = runEnd
+                val copyStart = bx
                 while (bx < w) {
                     val s = if (sig != null) sig[sRow + (bx shr 3)] else p.sigmaForModular
                     if (!(s < 0.3f)) break
-                    val xEnd = minOf(w, bx + 8)
-                    System.arraycopy(i0, pm + bx + 3, o0, o + bx + 3, xEnd - bx)
-                    System.arraycopy(i1, pm + bx + 3, o1, o + bx + 3, xEnd - bx)
-                    System.arraycopy(i2, pm + bx + 3, o2, o + bx + 3, xEnd - bx)
-                    bx = xEnd
+                    bx = minOf(w, bx + 8)
+                }
+                if (bx > copyStart) {
+                    val len = bx - copyStart
+                    val srcPos = pm + copyStart + 3
+                    val dstPos = o + copyStart + 3
+                    System.arraycopy(i0, srcPos, o0, dstPos, len)
+                    System.arraycopy(i1, srcPos, o1, dstPos, len)
+                    System.arraycopy(i2, srcPos, o2, dstPos, len)
                 }
             }
         }
@@ -630,8 +636,9 @@ internal object Filters {
                     val s = if (sig != null) sig[sRow + (runEnd shr 3)] else p.sigmaForModular
                     if (s < 0.3f) break
                     val xEnd = minOf(w, runEnd + 8)
-                    val nisBorder = EPF_C0 / s * stepMul * border
-                    val nisInner = if (yBorder) nisBorder else EPF_C0 / s * stepMul
+                    val nisBase = EPF_C0 / s * stepMul
+                    val nisBorder = nisBase * border
+                    val nisInner = if (yBorder) nisBorder else nisBase
                     nisRow[runEnd] = nisBorder
                     for (x in runEnd + 1 until xEnd) nisRow[x] = nisInner
                     if (xEnd - runEnd == 8) nisRow[runEnd + 7] = nisBorder
@@ -641,18 +648,18 @@ internal object Filters {
                     val ni = nisRow[x]
                     val li = x + 3
                     // 12 近傍の重み (max(0, 1 + d * ni))
-                    val t0 = 1f + v2c[r2u + li] * ni; val w0 = if (t0 < 0f) 0f else t0
-                    val t1 = 1f + drc[r1u + li - 1] * ni; val w1 = if (t1 < 0f) 0f else t1
-                    val t2 = 1f + vc[r1u + li] * ni; val w2 = if (t2 < 0f) 0f else t2
-                    val t3 = 1f + dlc[r1u + li + 1] * ni; val w3 = if (t3 < 0f) 0f else t3
-                    val t4 = 1f + h2c[li - 2] * ni; val w4 = if (t4 < 0f) 0f else t4
-                    val t5 = 1f + hc[li - 1] * ni; val w5 = if (t5 < 0f) 0f else t5
-                    val t6 = 1f + hc[li] * ni; val w6 = if (t6 < 0f) 0f else t6
-                    val t7 = 1f + h2c[li] * ni; val w7 = if (t7 < 0f) 0f else t7
-                    val t8 = 1f + dlc[r0 + li] * ni; val w8 = if (t8 < 0f) 0f else t8
-                    val t9 = 1f + vc[r0 + li] * ni; val w9 = if (t9 < 0f) 0f else t9
-                    val t10 = 1f + drc[r0 + li] * ni; val w10 = if (t10 < 0f) 0f else t10
-                    val t11 = 1f + v2c[r0 + li] * ni; val w11 = if (t11 < 0f) 0f else t11
+                    val w0 = epfWeight(1f + v2c[r2u + li] * ni)
+                    val w1 = epfWeight(1f + drc[r1u + li - 1] * ni)
+                    val w2 = epfWeight(1f + vc[r1u + li] * ni)
+                    val w3 = epfWeight(1f + dlc[r1u + li + 1] * ni)
+                    val w4 = epfWeight(1f + h2c[li - 2] * ni)
+                    val w5 = epfWeight(1f + hc[li - 1] * ni)
+                    val w6 = epfWeight(1f + hc[li] * ni)
+                    val w7 = epfWeight(1f + h2c[li] * ni)
+                    val w8 = epfWeight(1f + dlc[r0 + li] * ni)
+                    val w9 = epfWeight(1f + vc[r0 + li] * ni)
+                    val w10 = epfWeight(1f + drc[r0 + li] * ni)
+                    val w11 = epfWeight(1f + v2c[r0 + li] * ni)
                     val inv = 1f / (1f + w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11)
                     val oi = o + li
                     val pml = pm + li; val pu1l = pu1 + li; val pu2l = pu2 + li; val pd1l = pd1 + li; val pd2l = pd2 + li
@@ -673,14 +680,19 @@ internal object Filters {
                         ) * inv
                 }
                 bx = runEnd
+                val copyStart = bx
                 while (bx < w) {
                     val s = if (sig != null) sig[sRow + (bx shr 3)] else p.sigmaForModular
                     if (!(s < 0.3f)) break
-                    val xEnd = minOf(w, bx + 8)
-                    System.arraycopy(i0, pm + bx + 3, o0, o + bx + 3, xEnd - bx)
-                    System.arraycopy(i1, pm + bx + 3, o1, o + bx + 3, xEnd - bx)
-                    System.arraycopy(i2, pm + bx + 3, o2, o + bx + 3, xEnd - bx)
-                    bx = xEnd
+                    bx = minOf(w, bx + 8)
+                }
+                if (bx > copyStart) {
+                    val len = bx - copyStart
+                    val srcPos = pm + copyStart + 3
+                    val dstPos = o + copyStart + 3
+                    System.arraycopy(i0, srcPos, o0, dstPos, len)
+                    System.arraycopy(i1, srcPos, o1, dstPos, len)
+                    System.arraycopy(i2, srcPos, o2, dstPos, len)
                 }
             }
         }

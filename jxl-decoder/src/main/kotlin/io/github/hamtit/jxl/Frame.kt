@@ -92,11 +92,11 @@ internal class HfPass(
     val code: EntropyCode,
 ) {
     companion object {
-        private val naturalN = arrayOfNulls<IntArray>(13)
-        private val naturalT = arrayOfNulls<IntArray>(13)
+        private val naturalN = java.util.concurrent.atomic.AtomicReferenceArray<IntArray>(13)
+        private val naturalT = java.util.concurrent.atomic.AtomicReferenceArray<IntArray>(13)
 
         fun naturalPackedN(o: Int): IntArray {
-            naturalN[o]?.let { return it }
+            naturalN.get(o)?.let { return it }
             val ow = Tt.ORDER_W[o]
             val owMask = ow - 1
             val logOw = Integer.numberOfTrailingZeros(ow)
@@ -105,12 +105,12 @@ internal class HfPass(
                 val p2 = nat[k]
                 ((p2 ushr logOw) shl 16) or (p2 and owMask)
             }
-            naturalN[o] = packed
-            return packed
+            naturalN.compareAndSet(o, null, packed)
+            return naturalN.get(o)
         }
 
         fun naturalPackedT(o: Int): IntArray {
-            naturalT[o]?.let { return it }
+            naturalT.get(o)?.let { return it }
             val ow = Tt.ORDER_W[o]
             val owMask = ow - 1
             val logOw = Integer.numberOfTrailingZeros(ow)
@@ -119,8 +119,8 @@ internal class HfPass(
                 val p2 = nat[k]
                 ((p2 and owMask) shl 16) or (p2 ushr logOw)
             }
-            naturalT[o] = packed
-            return packed
+            naturalT.compareAndSet(o, null, packed)
+            return naturalT.get(o)
         }
     }
 }
@@ -908,6 +908,10 @@ internal class FrameDecoder(
         val tmp = FloatArray(64)
         val lfBuf = FloatArray(32 * 32)
         val dct = Dct.Scratch()
+        var cachedQm: QuantMatrices? = null
+        val qmCache = arrayOfNulls<FloatArray>(Tt.COUNT * 3)
+        var cachedPass: HfPass? = null
+        val orderCache = arrayOfNulls<IntArray>(Tt.COUNT * 3)
 
         fun ensureNzRow(gbw: Int) {
             if (nzRow[0].size < gbw) nzRow = Array(3) { IntArray(gbw) }
@@ -915,6 +919,10 @@ internal class FrameDecoder(
 
         fun recycle() {
             out.fill(null)
+            cachedQm = null
+            qmCache.fill(null)
+            cachedPass = null
+            orderCache.fill(null)
             ScratchPool.give(this, size * (if (intCoeffs != null) 12L else 0L) + size * 3L / 16 + 8192L + dct.cols.bytes())
         }
 
@@ -938,6 +946,16 @@ internal class FrameDecoder(
         val dqLuts = dequantBiasLut
         val globalScale = lfGlobal.globalScale.toFloat()
         val hfPass = hfPasses[pass]
+        val qmCache = gs.qmCache
+        if (gs.cachedQm !== qm) {
+            qmCache.fill(null)
+            gs.cachedQm = qm
+        }
+        val orderCache = gs.orderCache
+        if (gs.cachedPass !== hfPass) {
+            orderCache.fill(null)
+            gs.cachedPass = hfPass
+        }
         val shift = if (pass < header.passes.shift.size) header.passes.shift[pass] else 0
         val hfpBits = addLog2Ceil(numHfPresets - 1)
         val hfp = br.readBits(hfpBits)
@@ -1018,14 +1036,15 @@ internal class FrameDecoder(
                     val coeffI = outI?.get(c)
                     val cw = (gbw shr hs) * 8
                     var prevNz = if (nonZeros <= numBlocks * 4) 1 else 0
-                    val order = if (Tt.needTranspose(t)) {
+                    val tc = t * 3 + c
+                    val order = orderCache[tc] ?: (if (Tt.needTranspose(t)) {
                         hfPass.ordersT[orderId][c] ?: HfPass.naturalPackedT(orderId)
                     } else {
                         hfPass.ordersN[orderId][c] ?: HfPass.naturalPackedN(orderId)
-                    }
+                    }).also { orderCache[tc] = it }
                     val coeffBase = ctxBase + blockCtx * 458 + 37 * ctx.numClusters
                     val size = order.size
-                    val m = qm.get(t, c)
+                    val m = qmCache[tc] ?: qm.get(t, c).also { qmCache[tc] = it }
                     val bwv = w8 * 8
                     val scale = 65536f / (globalScale * qf) * qmScale[c]
                     val dqLut = dqLuts[c]
